@@ -8,14 +8,16 @@ pipeline {
   stages {
     stage('Checkout') { steps { checkout scm } }
     stage('Test') {
-      steps { sh '''
-        python3 -m venv .venv
-        . .venv/bin/activate
-        pip install --upgrade pip
-        pip install -r requirements-dev.txt
-        pytest -v
-      ''' }
+    steps {
+        bat '''
+            python --version
+            python -m venv .venv
+            .venv\\Scripts\\python.exe -m pip install --upgrade pip
+            .venv\\Scripts\\python.exe -m pip install -r requirements-dev.txt
+            .venv\\Scripts\\python.exe -m pytest -v
+        '''
     }
+}
     stage('Build image') {
       steps { sh '''
         SHORT_SHA=$(git rev-parse --short HEAD)
