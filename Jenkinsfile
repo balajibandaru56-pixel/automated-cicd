@@ -5,160 +5,204 @@ pipeline {
     options {
         timestamps()
         disableConcurrentBuilds()
+        skipDefaultCheckout(true)
     }
 
     environment {
-        // CHANGE THIS TO YOUR DOCKER HUB USERNAME
-        DOCKER_IMAGE = "YOUR_DOCKERHUB_USERNAME/cicd-demo"
+        // UPDATE THIS WITH YOUR DOCKER HUB USERNAME
+        DOCKERHUB_USERNAME = 'YOUR_DOCKERHUB_USERNAME'
+        DOCKER_IMAGE = 'YOUR_DOCKERHUB_USERNAME/cicd-demo'
 
-        APP_NAME = "cicd-demo"
-        K8S_NAMESPACE = "cicd-demo"
+        // Update this to the Python path installed for all users.
+        // Example: C:\Program Files\Python312\python.exe
+        PYTHON_EXE = 'C:\\Program Files\\Python312\\python.exe'
 
-        // CHANGE THIS TO YOUR ACTUAL PYTHON INSTALLATION
-         PYTHON_EXE = "C:\\Users\\balaj\\AppData\\Local\\Programs\\Python\\Python312\\python.exe"
-        // Configure a kubeconfig accessible to the Jenkins service
-        KUBECONFIG = "C:\\ProgramData\\Jenkins\\.kube\\config"
+        IMAGE_TAG = "${BUILD_NUMBER}"
 
-        // Docker Hub credentials ID configured in Jenkins
-        DOCKER_CREDENTIALS = "dockerhub-creds"
+        // Change this if your kubeconfig is stored elsewhere.
+        KUBECONFIG = 'C:\\ProgramData\\Jenkins\\.kube\\config'
     }
 
     stages {
 
         // ==========================================
-        // STAGE 1: CHECKOUT SOURCE CODE
+        // 1. CHECKOUT SOURCE CODE
         // ==========================================
-
         stage('Checkout SCM') {
             steps {
                 echo 'Downloading source code from GitHub'
+
                 checkout scm
+
+                bat '''
+                    @echo on
+                    echo Current workspace:
+                    cd
+                    echo Project files:
+                    dir
+                '''
             }
         }
 
         // ==========================================
-        // STAGE 2: CHECK PYTHON
+        // 2. WINDOWS ENVIRONMENT DIAGNOSTICS
         // ==========================================
+        stage('Windows Diagnostic') {
+            steps {
+                bat '''
+                    @echo on
+                    echo ===== WINDOWS USER =====
+                    whoami
 
+                    echo ===== WORKSPACE =====
+                    echo %WORKSPACE%
+                    cd
+
+                    echo ===== PYTHON CHECK =====
+                    if exist "%PYTHON_EXE%" (
+                        "%PYTHON_EXE%" --version
+                    ) else (
+                        echo Configured Python executable not found.
+                        echo Checking PATH...
+                        where.exe python
+                        python --version
+                    )
+
+                    echo ===== PROJECT FILES =====
+                    dir
+
+                    echo ===== REQUIRED FILES =====
+                    if exist requirements-dev.txt (
+                        echo requirements-dev.txt FOUND
+                    ) else (
+                        echo requirements-dev.txt NOT FOUND
+                        exit /b 1
+                    )
+
+                    if exist Dockerfile (
+                        echo Dockerfile FOUND
+                    ) else (
+                        echo Dockerfile NOT FOUND
+                        exit /b 1
+                    )
+                '''
+            }
+        }
+
+        // ==========================================
+        // 3. CHECK PYTHON
+        // ==========================================
         stage('Check Python') {
             steps {
                 bat '''
-                    echo ===== CHECK PYTHON =====
+                    @echo on
 
-                    "%PYTHON_EXE%" --version
-
-                    echo ===== CHECK PIP =====
-
-                    "%PYTHON_EXE%" -m pip --version
+                    if exist "%PYTHON_EXE%" (
+                        "%PYTHON_EXE%" --version
+                    ) else (
+                        python --version
+                        if errorlevel 1 exit /b 1
+                    )
                 '''
             }
         }
 
         // ==========================================
-        // STAGE 3: INSTALL DEPENDENCIES AND TEST
+        // 4. INSTALL DEPENDENCIES AND RUN TESTS
         // ==========================================
+        stage('Install Dependencies and Test') {
+            steps {
+                bat '''
+                    @echo on
 
-       stage('Install Dependencies and Test') {
-    steps {
-        bat '''
-            echo ===== CHECK PYTHON =====
+                    if exist "%PYTHON_EXE%" (
+                        set "PYTHON_COMMAND=%PYTHON_EXE%"
+                    ) else (
+                        set "PYTHON_COMMAND=python"
+                    )
 
-            "%PYTHON_EXE%" --version
+                    if not exist ".venv\\Scripts\\python.exe" (
+                        "%PYTHON_COMMAND%" -m venv .venv
+                        if errorlevel 1 exit /b 1
+                    )
 
-            echo ===== CREATE VIRTUAL ENVIRONMENT =====
+                    .venv\\Scripts\\python.exe -m pip install --upgrade pip
+                    if errorlevel 1 exit /b 1
 
-            if not exist .venv (
-                "%PYTHON_EXE%" -m venv .venv
-            )
+                    .venv\\Scripts\\python.exe -m pip install -r requirements-dev.txt
+                    if errorlevel 1 exit /b 1
 
-            echo ===== UPGRADE PIP =====
-
-            .venv\\Scripts\\python.exe -m pip install --upgrade pip
-
-            echo ===== INSTALL REQUIREMENTS =====
-
-            .venv\\Scripts\\python.exe -m pip install -r requirements-dev.txt
-
-            echo ===== RUN TESTS =====
-
-            .venv\\Scripts\\python.exe -m pytest -v
-        '''
-    }
-}
+                    .venv\\Scripts\\python.exe -m pytest -v
+                    if errorlevel 1 exit /b 1
+                '''
+            }
+        }
 
         // ==========================================
-        // STAGE 4: BUILD DOCKER IMAGE
+        // 5. BUILD DOCKER IMAGE
         // ==========================================
-
         stage('Build Docker Image') {
             steps {
-                script {
-                    env.IMAGE_TAG = bat(
-                        returnStdout: true,
-                        script: '@echo off\r\ngit rev-parse --short HEAD'
-                    ).trim()
-                }
-
                 bat '''
-                    echo ===== DOCKER VERSION =====
+                    @echo on
 
                     docker --version
+                    if errorlevel 1 exit /b 1
 
-                    echo ===== BUILD DOCKER IMAGE =====
+                    docker info
+                    if errorlevel 1 exit /b 1
 
                     docker build -t %DOCKER_IMAGE%:%IMAGE_TAG% .
+                    if errorlevel 1 exit /b 1
 
-                    echo ===== IMAGE CREATED =====
-
-                    docker images
+                    docker tag %DOCKER_IMAGE%:%IMAGE_TAG% %DOCKER_IMAGE%:latest
+                    if errorlevel 1 exit /b 1
                 '''
             }
         }
 
         // ==========================================
-        // STAGE 5: TRIVY SECURITY SCAN
+        // 6. TRIVY SECURITY SCAN
         // ==========================================
-
         stage('Trivy Security Scan') {
             steps {
                 bat '''
-                    echo ===== TRIVY VERSION =====
+                    @echo on
 
                     trivy --version
+                    if errorlevel 1 exit /b 1
 
-                    echo ===== SCANNING DOCKER IMAGE =====
-
-                    trivy image --exit-code 1 --severity HIGH,CRITICAL %DOCKER_IMAGE%:%IMAGE_TAG%
+                    trivy image --severity HIGH,CRITICAL --exit-code 1 %DOCKER_IMAGE%:%IMAGE_TAG%
+                    if errorlevel 1 exit /b 1
                 '''
             }
         }
 
         // ==========================================
-        // STAGE 6: PUSH IMAGE TO DOCKER HUB
+        // 7. PUSH IMAGE TO DOCKER HUB
         // ==========================================
-
         stage('Push to Docker Hub') {
             steps {
                 withCredentials([
                     usernamePassword(
                         credentialsId: 'dockerhub-creds',
                         usernameVariable: 'DOCKER_USER',
-                        passwordVariable: 'DOCKER_PASS'
+                        passwordVariable: 'DOCKER_PASSWORD'
                     )
                 ]) {
-                    powershell '''
-                        $env:DOCKER_PASS |
-                            docker login --username $env:DOCKER_USER --password-stdin
+                    bat '''
+                        @echo on
 
-                        if ($LASTEXITCODE -ne 0) {
-                            throw "Docker Hub login failed"
-                        }
+                        echo Logging into Docker Hub...
 
-                        docker push "$env:DOCKER_IMAGE`:$env:IMAGE_TAG"
+                        docker login -u "%DOCKER_USER%" --password-stdin
+                        if errorlevel 1 exit /b 1
 
-                        if ($LASTEXITCODE -ne 0) {
-                            throw "Docker image push failed"
-                        }
+                        docker push %DOCKER_IMAGE%:%IMAGE_TAG%
+                        if errorlevel 1 exit /b 1
+
+                        docker push %DOCKER_IMAGE%:latest
+                        if errorlevel 1 exit /b 1
 
                         docker logout
                     '''
@@ -167,63 +211,68 @@ pipeline {
         }
 
         // ==========================================
-        // STAGE 7: TERRAFORM INFRASTRUCTURE
+        // 8. TERRAFORM NAMESPACE PROVISIONING
         // ==========================================
-
         stage('Terraform Namespace') {
             steps {
                 dir('terraform') {
                     bat '''
-                        echo ===== TERRAFORM VERSION =====
+                        @echo on
 
                         terraform --version
-
-                        echo ===== TERRAFORM INIT =====
+                        if errorlevel 1 exit /b 1
 
                         terraform init
+                        if errorlevel 1 exit /b 1
 
-                        echo ===== TERRAFORM PLAN =====
+                        terraform validate
+                        if errorlevel 1 exit /b 1
 
-                        terraform plan -var="namespace=%K8S_NAMESPACE%" -var="kubeconfig_path=%KUBECONFIG%"
+                        terraform plan -out=tfplan
+                        if errorlevel 1 exit /b 1
 
-                        echo ===== TERRAFORM APPLY =====
-
-                        terraform apply -auto-approve -var="namespace=%K8S_NAMESPACE%" -var="kubeconfig_path=%KUBECONFIG%"
+                        terraform apply -auto-approve tfplan
+                        if errorlevel 1 exit /b 1
                     '''
                 }
             }
         }
 
         // ==========================================
-        // STAGE 8: KUBERNETES DEPLOYMENT
+        // 9. DEPLOY TO KUBERNETES
         // ==========================================
-
         stage('Deploy to Kubernetes') {
             steps {
                 bat '''
-                    echo ===== KUBERNETES VERSION =====
+                    @echo on
+
+                    echo Checking Kubernetes connection...
 
                     kubectl version --client
-
-                    echo ===== CHECK CLUSTER =====
+                    if errorlevel 1 exit /b 1
 
                     kubectl get nodes
+                    if errorlevel 1 exit /b 1
 
-                    echo ===== APPLY DEPLOYMENT =====
+                    echo Applying Kubernetes manifests...
 
-                    kubectl apply -n %K8S_NAMESPACE% -f k8s/
+                    kubectl apply -f k8s/
+                    if errorlevel 1 exit /b 1
 
-                    echo ===== UPDATE IMAGE =====
+                    echo Updating deployment image...
 
-                    kubectl set image deployment/cicd-demo web=%DOCKER_IMAGE%:%IMAGE_TAG% -n %K8S_NAMESPACE%
+                    kubectl set image deployment/cicd-demo web=%DOCKER_IMAGE%:%IMAGE_TAG% -n cicd-demo
+                    if errorlevel 1 exit /b 1
 
-                    echo ===== CHECK ROLLOUT =====
+                    echo Waiting for rollout...
 
-                    kubectl rollout status deployment/cicd-demo -n %K8S_NAMESPACE% --timeout=180s
+                    kubectl rollout status deployment/cicd-demo -n cicd-demo --timeout=180s
+                    if errorlevel 1 exit /b 1
 
-                    echo ===== DEPLOYMENT STATUS =====
+                    echo Kubernetes deployment completed.
 
-                    kubectl get pods,services -n %K8S_NAMESPACE%
+                    kubectl get pods -n cicd-demo
+                    kubectl get services -n cicd-demo
                 '''
             }
         }
@@ -232,25 +281,24 @@ pipeline {
     // ==========================================
     // POST BUILD ACTIONS
     // ==========================================
-
     post {
-
         success {
             echo '===================================='
             echo 'CI/CD PIPELINE SUCCESSFUL'
-            echo 'Application deployed successfully'
+            echo 'Docker image built, scanned and pushed.'
+            echo 'Kubernetes deployment completed.'
             echo '===================================='
         }
 
         failure {
             echo '===================================='
             echo 'CI/CD PIPELINE FAILED'
-            echo 'Check Console Output for errors'
+            echo 'Check the first failing stage in Console Output.'
             echo '===================================='
         }
 
         always {
-            echo 'Pipeline execution completed'
+            echo 'Pipeline execution completed.'
         }
     }
 }
